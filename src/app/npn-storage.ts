@@ -193,8 +193,8 @@ export function saveAll(data: ReturnType<typeof loadAll>) {
   window.localStorage.setItem(STORAGE_KEYS.workday, JSON.stringify(data.workday));
   window.localStorage.setItem(STORAGE_KEYS.payslips, JSON.stringify(data.payslips));
   window.localStorage.setItem(STORAGE_KEYS.payrollInputs, JSON.stringify(data.payrollInputs));
-  window.localStorage.setItem(STORAGE_KEYS.positions, JSON.stringify(data.positions));
-  window.localStorage.setItem(STORAGE_KEYS.monthlyPayrolls, JSON.stringify(data.monthlyPayrolls));
+  window.localStorage.setItem(STORAGE_KEYS.positions, JSON.stringify(data.positions || defaultPositions()));
+  window.localStorage.setItem(STORAGE_KEYS.monthlyPayrolls, JSON.stringify(data.monthlyPayrolls || []));
 }
 
 export function isHoliday(dateKey: string, settings: WorkdaySettings) {

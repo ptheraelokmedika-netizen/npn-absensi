@@ -23,6 +23,7 @@
 
 html {
   background: var(--ivory);
+  overflow-x: hidden;
 }
 
 body {
@@ -30,6 +31,7 @@ body {
   background: radial-gradient(circle at top left, #fffaf0 0, var(--ivory) 42%, #eff1ed 100%);
   color: var(--ink);
   font-family: Arial, Helvetica, sans-serif;
+  overflow-x: hidden;
 }
 
 button,
@@ -161,6 +163,7 @@ button {
 .main-inner {
   max-width: 1180px;
   margin: 0 auto;
+  width: 100%;
 }
 
 .page-header {
@@ -809,7 +812,12 @@ button {
 }
 
 .table-wrap {
-  overflow: auto;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 16px;
 }
 
 table {
@@ -984,6 +992,15 @@ tfoot td {
   padding: 14px;
   background: white;
   color: #17201f;
+}
+
+.payslip-screen {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.payslip-print-area {
+  min-width: 720px;
 }
 
 .payslip-head {
@@ -1205,9 +1222,12 @@ tfoot td {
 
   .sidebar {
     position: fixed;
+    inset: 0 auto 0 0;
+    height: 100dvh;
     transform: translateX(-105%);
     transition: transform 180ms ease;
     width: min(320px, 86vw);
+    box-shadow: 20px 0 60px rgba(14, 20, 18, 0.18);
   }
 
   .sidebar-open {
@@ -1229,6 +1249,10 @@ tfoot td {
 
   .content {
     padding: 16px;
+  }
+
+  .main-inner {
+    max-width: 100%;
   }
 
   .topbar,
@@ -1264,6 +1288,38 @@ tfoot td {
   .payslip-attendance,
   .scan-result {
     grid-template-columns: 1fr;
+  }
+
+  .panel {
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .filter-bar {
+    align-items: stretch;
+  }
+
+  .payroll-toolbar,
+  .button-row {
+    width: 100%;
+  }
+
+  .payroll-toolbar .btn,
+  .button-row .btn {
+    flex: 1 1 180px;
+  }
+
+  .modal {
+    width: min(900px, calc(100vw - 24px));
+    max-height: calc(100dvh - 24px);
+  }
+
+  .staff-table table {
+    min-width: 1320px;
+  }
+
+  .payroll-table table {
+    min-width: 1680px;
   }
 }
 
@@ -1308,6 +1364,174 @@ tfoot td {
   .payslip-head,
   .signature-row {
     grid-template-columns: 1fr;
+  }
+
+  .staff-table table,
+  .staff-table thead,
+  .staff-table tbody,
+  .staff-table tfoot,
+  .staff-table tr,
+  .staff-table th,
+  .staff-table td,
+  .payroll-table table,
+  .payroll-table thead,
+  .payroll-table tbody,
+  .payroll-table tfoot,
+  .payroll-table tr,
+  .payroll-table th,
+  .payroll-table td,
+  .report-table table,
+  .report-table thead,
+  .report-table tbody,
+  .report-table tfoot,
+  .report-table tr,
+  .report-table th,
+  .report-table td,
+  .payslip-table,
+  .payslip-table thead,
+  .payslip-table tbody,
+  .payslip-table tfoot,
+  .payslip-table tr,
+  .payslip-table th,
+  .payslip-table td {
+    display: revert;
+  }
+
+  .staff-table thead,
+  .payroll-table thead,
+  .report-table thead,
+  .payslip-table thead {
+    display: table-header-group;
+  }
+
+  .staff-table tr,
+  .payroll-table tr,
+  .report-table tr,
+  .payslip-table tr {
+    border: 0;
+    border-radius: 0;
+    margin-bottom: 0;
+    padding: 0;
+    background: transparent;
+  }
+
+  .staff-table td,
+  .payroll-table td,
+  .report-table td,
+  .payslip-table td {
+    border-bottom: 1px solid var(--line);
+    padding: 8px 9px;
+  }
+
+  .staff-table td::before,
+  .payroll-table td::before,
+  .report-table td::before,
+  .payslip-table td::before {
+    content: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .content {
+    padding: 12px;
+  }
+
+  .page-header {
+    margin: -12px -12px 14px;
+    padding: 12px;
+    align-items: flex-start;
+  }
+
+  .page-header h1 {
+    font-size: 20px;
+  }
+
+  .company-chip {
+    display: none;
+  }
+
+  .hero-card {
+    padding: 16px;
+    border-radius: 18px;
+  }
+
+  .hero-copy h2 {
+    font-size: 20px;
+  }
+
+  .clock-card {
+    padding: 16px;
+    border-radius: 16px;
+  }
+
+  .clock-card strong {
+    font-size: 34px;
+  }
+
+  .panel {
+    padding: 14px;
+    border-radius: 16px;
+  }
+
+  .field input,
+  .field select,
+  .field textarea,
+  .calendar-head input {
+    min-height: 44px;
+  }
+
+  .btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .button-row,
+  .payroll-toolbar,
+  .check-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    width: 100%;
+  }
+
+  .segmented-control {
+    width: 100%;
+  }
+
+  .scanner-panel {
+    padding: 12px;
+  }
+
+  .status-panel,
+  .small-row,
+  .info {
+    border-radius: 12px;
+  }
+
+  .modal-backdrop {
+    padding: 0;
+    align-items: stretch;
+  }
+
+  .modal {
+    width: 100vw;
+    max-height: 100dvh;
+    min-height: 100dvh;
+    border-radius: 0;
+    padding: 16px;
+  }
+
+  .calendar-grid {
+    gap: 5px;
+  }
+
+  .cal-cell {
+    min-height: 58px;
+    padding: 7px;
+    border-radius: 10px;
+  }
+
+  .payslip-print-area {
+    min-width: 680px;
   }
 }
 

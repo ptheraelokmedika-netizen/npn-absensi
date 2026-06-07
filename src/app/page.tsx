@@ -66,13 +66,32 @@ export default function Home() {
   const [pendingAdminView, setPendingAdminView] = useState<View | null>(null);
   const [adminPin, setAdminPin] = useState("");
   const [adminError, setAdminError] = useState("");
+  const [databaseMode, setDatabaseMode] = useState(false);
+  const [syncError, setSyncError] = useState("");
 
   useEffect(() => {
     const loaded = loadAll();
     setData(loaded);
     setSelectedEmployeeId(loaded.employees.find((employee) => employee.status === "Aktif")?.id || loaded.employees[0]?.id || "");
     setAdminUnlocked(window.sessionStorage.getItem("npn_admin_unlocked") === "true");
-    setMounted(true);
+    fetch("/api/bootstrap")
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Database unavailable");
+        return response.json();
+      })
+      .then((payload) => {
+        if (payload.data) {
+          setData(payload.data);
+          setSelectedEmployeeId(payload.data.employees.find((employee: Employee) => employee.status === "Aktif")?.id || payload.data.employees[0]?.id || "");
+          setDatabaseMode(true);
+          setSyncError("");
+        }
+      })
+      .catch(() => {
+        setDatabaseMode(false);
+        setSyncError("Mode localStorage aktif karena database tidak tersedia.");
+      })
+      .finally(() => setMounted(true));
   }, []);
 
   useEffect(() => {
@@ -81,8 +100,16 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (mounted) saveAll(data);
-  }, [data, mounted]);
+    if (!mounted) return;
+    if (!databaseMode) {
+      saveAll(data);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      fetch("/api/sync", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }).catch(() => setSyncError("Gagal sinkron ke database. Data lokal tetap tersimpan sebagai fallback."));
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [data, mounted, databaseMode]);
 
   useEffect(() => {
     if (!toast) return;
@@ -129,7 +156,7 @@ export default function Home() {
     notify("Admin logout.");
   };
 
-  const clockIn = () => {
+  const clockIn = async () => {
     if (!selectedEmployee) return notify("Pilih karyawan terlebih dahulu.", "warning");
     if (currentRecord) return notify("Karyawan sudah clock in hari ini.", "warning");
     const expected = isExpectedWorkday(dateKey, data.workday);
@@ -156,6 +183,19 @@ export default function Home() {
       createdAt: iso,
       updatedAt: iso,
     };
+    if (databaseMode) {
+      try {
+        const response = await fetch("/api/attendance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(record) });
+        if (!response.ok) throw new Error((await response.json()).error || "Gagal simpan absensi.");
+        const saved = await response.json();
+        patchData((current) => ({ ...current, records: [saved, ...current.records] }));
+        notify("Clock in tersimpan memakai waktu server.");
+        return;
+      } catch (error) {
+        notify(error instanceof Error ? error.message : "Gagal simpan absensi.", "warning");
+        return;
+      }
+    }
     patchData((current) => ({ ...current, records: [record, ...current.records] }));
     notify("Clock in tersimpan memakai waktu perangkat saat ini.");
   };
@@ -168,13 +208,39 @@ export default function Home() {
     setClockOutForm(emptyClockOut);
   };
 
-  const submitClockOut = () => {
+  const submitClockOut = async () => {
     if (!clockOutEmployeeId) return;
     const record = data.records.find((item) => item.employeeId === clockOutEmployeeId && item.dateKey === dateKey);
     if (!record || record.clockOutAt) return notify("Data clock out tidak valid.", "warning");
     if (clockOutForm.overtime.hasOvertime && clockOutForm.overtime.overtimeMinutes <= 0) return notify("Menit lembur wajib diisi.", "warning");
     if (clockOutForm.delivery.hasDelivery && !clockOutForm.delivery.destination.trim()) return notify("Tujuan delivery wajib diisi.", "warning");
     const iso = new Date().toISOString();
+    if (databaseMode) {
+      try {
+        const payload = {
+          ...record,
+          clockOutAt: iso,
+          status: record.isHolidayAttendance ? "Masuk Hari Libur" : "Selesai",
+          overtime: clockOutForm.overtime,
+          delivery: {
+            hasDelivery: clockOutForm.delivery.hasDelivery,
+            destination: clockOutForm.delivery.destination,
+            note: clockOutForm.delivery.note,
+            items: clockOutForm.delivery.items.split(",").map((entry) => entry.trim()).filter(Boolean),
+          },
+        };
+        const response = await fetch("/api/attendance", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        if (!response.ok) throw new Error((await response.json()).error || "Gagal simpan pulang.");
+        const saved = await response.json();
+        patchData((current) => ({ ...current, records: current.records.map((item) => item.id === saved.id ? saved : item) }));
+        setClockOutEmployeeId("");
+        notify("Clock out tersimpan memakai waktu server.");
+        return;
+      } catch (error) {
+        notify(error instanceof Error ? error.message : "Gagal simpan pulang.", "warning");
+        return;
+      }
+    }
     patchData((current) => ({
       ...current,
       records: current.records.map((item) =>
@@ -230,6 +296,7 @@ export default function Home() {
         </header>
 
         {toast ? <div className={`toast ${toast.tone}`}>{toast.text}</div> : null}
+        {syncError ? <div className="sync-note no-print">{syncError}</div> : null}
 
         <div className="main-inner">
           {view === "attendance" && (
@@ -477,7 +544,8 @@ function HistoryPage({ data, setData }: { data: AppData; setData: (data: AppData
 
 function StaffPage({ data, setData, notify }: { data: AppData; setData: (data: AppData) => void; notify: (text: string, tone?: Toast["tone"]) => void }) {
   const blank = seedEmployees()[0];
-  const makeDraft = (): Employee => ({ ...blank, id: "", employeeId: generateEmployeeId(data.employees), name: "", position: data.positions.find((position) => position.active)?.name || "Barista", phone: "", notes: "", status: "Aktif", employmentType: "Probation", payroll: { ...blank.payroll } });
+  const positions = data.positions || [];
+  const makeDraft = (): Employee => ({ ...blank, id: "", employeeId: generateEmployeeId(data.employees), name: "", position: positions.find((position) => position.active)?.name || "Barista", phone: "", notes: "", status: "Aktif", employmentType: "Probation", payroll: { ...blank.payroll } });
   const [draft, setDraft] = useState<Employee>(makeDraft());
   const [editing, setEditing] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -486,7 +554,7 @@ function StaffPage({ data, setData, notify }: { data: AppData; setData: (data: A
   const [typeFilter, setTypeFilter] = useState("all");
   const [positionFilter, setPositionFilter] = useState("all");
   const [positionDraft, setPositionDraft] = useState("");
-  const activePositions = data.positions.filter((position) => position.active);
+  const activePositions = positions.filter((position) => position.active);
   const filtered = data.employees
     .filter((employee) => `${employee.employeeId} ${employee.name} ${employee.position}`.toLowerCase().includes(search.toLowerCase()))
     .filter((employee) => statusFilter === "all" || employee.status === statusFilter)
@@ -533,7 +601,7 @@ function StaffPage({ data, setData, notify }: { data: AppData; setData: (data: A
           <Field label="Cari staff" value={search} onChange={setSearch} />
           <Select label="Status" value={statusFilter} onChange={setStatusFilter} options={[{ value: "all", label: "Semua" }, { value: "Aktif", label: "Aktif" }, { value: "Nonaktif", label: "Nonaktif" }]} />
           <Select label="Tipe kerja" value={typeFilter} onChange={setTypeFilter} options={[{ value: "all", label: "Semua" }, { value: "Permanent", label: "Tetap" }, { value: "Probation", label: "Probation" }, { value: "Freelance", label: "Freelance" }]} />
-          <Select label="Posisi" value={positionFilter} onChange={setPositionFilter} options={[{ value: "all", label: "Semua posisi" }, ...data.positions.map((position) => ({ value: position.name, label: position.name }))]} />
+          <Select label="Posisi" value={positionFilter} onChange={setPositionFilter} options={[{ value: "all", label: "Semua posisi" }, ...positions.map((position) => ({ value: position.name, label: position.name }))]} />
           <div className="toolbar-end"><Button onClick={openAdd}>Tambah Staff</Button></div>
         </FilterBar>
         <ResponsiveTable
@@ -567,7 +635,7 @@ function StaffPage({ data, setData, notify }: { data: AppData; setData: (data: A
         </div>
         <ResponsiveTable
           headers={["Posisi", "Status", "Aksi"]}
-          rows={data.positions.map((position) => [
+        rows={positions.map((position) => [
             <input key="name" className="table-input" value={position.name} onChange={(event) => updatePosition(position, { name: event.target.value })} />,
             position.active ? <YesNo key="active" value /> : <StatusBadge key="inactive" status="Nonaktif" />,
             <Button key="action" variant="ghost" onClick={() => updatePosition(position, { active: !position.active })}>{position.active ? "Nonaktifkan" : "Aktifkan"}</Button>,
@@ -649,12 +717,12 @@ function CalendarPage({ data, setData, notify }: { data: AppData; setData: (data
 function PayrollPage({ data, setData, notify }: { data: AppData; setData: (data: AppData) => void; notify: (text: string, tone?: Toast["tone"]) => void }) {
   const [key, setKey] = useState(monthKey());
   const [employeeFilter, setEmployeeFilter] = useState("all");
-  const existing = data.monthlyPayrolls.find((payroll) => payroll.monthKey === key);
+  const existing = (data.monthlyPayrolls || []).find((payroll) => payroll.monthKey === key);
   const buildRows = () => existing?.employeePayrollRows || data.employees.filter((employee) => employee.status === "Aktif").map((employee) => calculationToRow(calculatePayroll(employee, key, data.records, data.workday, data.payrollInputs)));
   const [rows, setRows] = useState<EmployeePayrollRow[]>(buildRows());
   const [editMode, setEditMode] = useState(!existing || existing.status === "draft");
   useEffect(() => {
-    const nextExisting = data.monthlyPayrolls.find((payroll) => payroll.monthKey === key);
+    const nextExisting = (data.monthlyPayrolls || []).find((payroll) => payroll.monthKey === key);
     const nextRows = nextExisting?.employeePayrollRows || data.employees.filter((employee) => employee.status === "Aktif").map((employee) => calculationToRow(calculatePayroll(employee, key, data.records, data.workday, data.payrollInputs)));
     setRows(nextRows);
     setEditMode(!nextExisting || nextExisting.status === "draft");
@@ -675,7 +743,7 @@ function PayrollPage({ data, setData, notify }: { data: AppData; setData: (data:
   const saveMonthly = (nextStatus: MonthlyPayroll["status"]) => {
     if (nextStatus === "locked" && !window.confirm("Payroll bulan ini akan dikunci sebagai snapshot. Perubahan gaji staff di masa depan tidak akan mengubah payroll ini.")) return;
     const snapshot = buildMonthlyPayroll(key, nextStatus, data.company, rows, existing);
-    setData({ ...data, monthlyPayrolls: existing ? data.monthlyPayrolls.map((payroll) => payroll.id === existing.id ? snapshot : payroll) : [snapshot, ...data.monthlyPayrolls] });
+    setData({ ...data, monthlyPayrolls: existing ? (data.monthlyPayrolls || []).map((payroll) => payroll.id === existing.id ? snapshot : payroll) : [snapshot, ...(data.monthlyPayrolls || [])] });
     setEditMode(nextStatus !== "locked");
     notify(nextStatus === "locked" ? "Payroll dikunci sebagai snapshot." : "Payroll tersimpan.");
   };
@@ -772,7 +840,7 @@ function PayslipPage({ data, setData, notify }: { data: AppData; setData: (data:
   const [slipNote, setSlipNote] = useState("");
   const [printMode, setPrintMode] = useState<"single-payslip" | "all-payslips" | null>(null);
   const employee = data.employees.find((item) => item.id === employeeId) || data.employees[0];
-  const monthlyPayroll = data.monthlyPayrolls.find((payroll) => payroll.monthKey === key);
+  const monthlyPayroll = (data.monthlyPayrolls || []).find((payroll) => payroll.monthKey === key);
   const payrollRow = monthlyPayroll?.employeePayrollRows.find((row) => row.employeeId === employeeId);
   const calc = employee ? calculatePayroll(employee, key, data.records, data.workday, data.payrollInputs) : null;
   const slip = selectedSlipId ? data.payslips.find((item) => item.id === selectedSlipId) : null;
@@ -912,6 +980,7 @@ function ReportsPage({ data }: { data: AppData }) {
 
 function CompanyPage({ data, setData, notify }: { data: AppData; setData: (data: AppData) => void; notify: (text: string, tone?: Toast["tone"]) => void }) {
   const [draft, setDraft] = useState<CompanySettings>(data.company);
+  const [importPreview, setImportPreview] = useState("");
   const uploadLogo = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -924,6 +993,21 @@ function CompanyPage({ data, setData, notify }: { data: AppData; setData: (data:
     setData({ ...data, company: { ...draft, updatedAt: new Date().toISOString() } });
     notify("Company settings tersimpan.");
   };
+  const previewLocalImport = () => {
+    const local = loadAll();
+    setImportPreview(`Preview localStorage: ${local.employees.length} staff, ${local.records.length} absensi, ${local.positions.length} posisi, ${local.monthlyPayrolls.length} payroll, ${local.payslips.length} slip gaji.`);
+  };
+  const importLocal = async () => {
+    if (!window.confirm("Import data local ke database? Data yang sama akan diupsert untuk mencegah duplikasi.")) return;
+    try {
+      const response = await fetch("/api/import-local", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(loadAll()) });
+      if (!response.ok) throw new Error((await response.json()).error || "Import gagal.");
+      const result = await response.json();
+      notify(`Import berhasil: ${result.counts.employees} staff, ${result.counts.records} absensi, ${result.counts.payslips} slip.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Import gagal.", "warning");
+    }
+  };
   return (
     <Card title="Pengaturan Perusahaan" subtitle="Logo akan muncul di header, sidebar, laporan, dan slip gaji. Jika kosong, sistem memakai inisial.">
       <div className="form-grid">
@@ -935,6 +1019,11 @@ function CompanyPage({ data, setData, notify }: { data: AppData; setData: (data:
         <label className="field"><span>Logo placeholder / upload</span><input type="file" accept="image/*" onChange={uploadLogo} /></label>
       </div>
       <div className="button-row"><Button onClick={save}>Simpan Company</Button><Button variant="ghost" onClick={() => setData({ ...data, company: defaultCompany(), employees: seedEmployees(), records: [], workday: defaultWorkday(), payslips: [], payrollInputs: [] })}>Reset Demo</Button></div>
+      <div className="mini-card">
+        <div className="split"><div><h3>Import Data Local ke Database</h3><p>Manual import dari localStorage lama. Tidak berjalan otomatis.</p></div><Button variant="ghost" onClick={previewLocalImport}>Preview</Button></div>
+        {importPreview ? <p className="generated-id">{importPreview}</p> : null}
+        <div className="button-row"><Button onClick={importLocal}>Confirm Import</Button></div>
+      </div>
     </Card>
   );
 }
